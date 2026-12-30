@@ -9,11 +9,12 @@ import os
 import time
 import uuid
 from collections import defaultdict
+from contextlib import asynccontextmanager
 from datetime import datetime, timezone
 
 from fastapi import Depends, FastAPI, Header, HTTPException, Request
 
-from . import audit, tracing
+from . import audit, kb, tracing
 from .config import load_key_pool, load_settings
 from .key_manager import KeyManager
 from .rag import suggest_fix
@@ -55,9 +56,43 @@ key_manager = KeyManager(
 # Optional shared bearer token for the API. When APP_API_TOKEN is set, the
 # mutating/read endpoints require the X-API-Token header; when unset the app
 # behaves as before (local demo, no auth).
-API_TOKEN = (os.getenv("APP_API_TOKEN") or "").strip()
+API_TOKEN = settings.api_token
 RATE_LIMIT_PER_MIN = int(os.getenv("RATE_LIMIT_PER_MIN", "30") or "30")
+DEMO_DAILY_TICKET_CAP = settings.demo_daily_ticket_cap
+VISITOR_ID_HEADER = "X-Visitor-Id"
 _rate_windows: dict[str, list[float]] = defaultdict(list)
+_daily_count = {"day": "", "count": 0}
+KB_READY = False
+
+
+def ensure_kb_loaded(collection=None, ingest_fn=None) -> None:
+    """Ingest kb/*.md on startup if the Chroma collection is empty or missing.
+
+    Failures are logged and leave KB_READY false so /health can report it;
+    they never prevent the API from starting.
+    """
+    global KB_READY
+    try:
+        collection = collection or kb._get_collection(settings.chroma_path)
+        existing = collection.count()
+        if existing > 0:
+            KB_READY = True
+            logger.info("kb_startup", extra={"action": "already_loaded",
+                                             "docs": existing})
+            return
+        count = (ingest_fn or kb.ingest)(collection=collection)
+        KB_READY = True
+        logger.info("kb_startup", extra={"action": "ingested", "docs": count})
+    except Exception as exc:
+        KB_READY = False
+        logger.error("kb_startup", extra={"action": "failed",
+                                          "error": str(exc)})
+
+
+def hide_in_demo() -> None:
+    """Return 404 for endpoints hidden when DEMO_MODE is true."""
+    if settings.demo_mode:
+        raise HTTPException(status_code=404, detail="not found")
 
 
 def require_token(x_api_token: str | None = Header(default=None)) -> None:
@@ -66,17 +101,50 @@ def require_token(x_api_token: str | None = Header(default=None)) -> None:
         raise HTTPException(status_code=401, detail="invalid or missing token")
 
 
-def enforce_rate_limit(client: str) -> None:
-    """In-memory rate limit: N requests per minute per client."""
+def enforce_rate_limit(client: str, visitor_id: str | None = None) -> None:
+    """In-memory rate limit: N requests/min per visitor id (or client IP)."""
+    if RATE_LIMIT_PER_MIN <= 0:
+        return
+    key = (visitor_id or "").strip()[:64] or client
     now = time.time()
-    window = _rate_windows[client]
+    window = _rate_windows[key]
     window[:] = [t for t in window if now - t < 60.0]
     if len(window) >= RATE_LIMIT_PER_MIN:
         raise HTTPException(status_code=429, detail="rate limit exceeded")
     window.append(now)
 
 
-app = FastAPI(title="TicketPilot")
+def enforce_daily_cap() -> None:
+    """In-process daily ticket cap across all visitors."""
+    if DEMO_DAILY_TICKET_CAP <= 0:
+        return
+    today = datetime.now(timezone.utc).strftime("%Y-%m-%d")
+    if _daily_count.get("day") != today:
+        _daily_count["day"] = today
+        _daily_count["count"] = 0
+    if _daily_count["count"] >= DEMO_DAILY_TICKET_CAP:
+        raise HTTPException(
+            status_code=429,
+            detail="daily demo ticket limit reached; please try again later")
+    _daily_count["count"] += 1
+
+
+def startup() -> None:
+    """Refuse to start in demo mode without a token, then load the KB."""
+    if settings.demo_mode and not API_TOKEN:
+        raise RuntimeError(
+            "DEMO_MODE=true requires APP_API_TOKEN to be set; refusing to start")
+    ensure_kb_loaded()
+
+
+@asynccontextmanager
+async def lifespan(_app):
+    """Run startup checks once when the API starts."""
+    startup()
+    yield
+
+
+app = FastAPI(title="TicketPilot", lifespan=lifespan)
 
 
 @app.middleware("http")
@@ -98,11 +166,12 @@ async def trace_middleware(request: Request, call_next):
 
 @app.get("/health")
 def health():
-    """Liveness probe."""
-    return {"status": "ok"}
+    """Liveness probe, including whether the startup KB load succeeded."""
+    return {"status": "ok", "kb_ready": KB_READY}
 
 
-@app.get("/keys/status", dependencies=[Depends(require_token)])
+@app.get("/keys/status", dependencies=[Depends(hide_in_demo),
+                                       Depends(require_token)])
 def keys_status():
     """Per-key request/error/cooldown counts (labels + last4 only)."""
     return {"keys": key_manager.status()}
@@ -112,7 +181,9 @@ def keys_status():
           dependencies=[Depends(require_token)])
 def triage(ticket: TicketIn, request: Request):
     """Triage one ticket via the LLM, write an audit row, return result."""
-    enforce_rate_limit(request.client.host if request.client else "unknown")
+    client = request.client.host if request.client else "unknown"
+    enforce_rate_limit(client, request.headers.get(VISITOR_ID_HEADER))
+    enforce_daily_cap()
     out, meta = triage_ticket(ticket, settings=settings, key_manager=key_manager)
     trace = tracing.start_trace(ticket.ticket_id, meta["provider"],
                                 meta["key_label"])

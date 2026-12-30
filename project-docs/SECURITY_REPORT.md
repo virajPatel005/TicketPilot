@@ -32,7 +32,7 @@ characters — never a full secret.
   `Bearer`, `api_key=`, `secret=`, `password=`, or private-key headers in
   any scanned file.
 - `eval/key_check_results.csv`, `check_keys.py`, `key_manager.py`,
-  `ui/app.py`, `app/main.py`, `app/llm_client.py` expose only labels +
+  `ui/main.py`, `app/main.py`, `app/llm_client.py` expose only labels +
   last-4 characters. ✓
 - `.env.example` contains only variable names with empty/safe defaults,
   no real values. ✓

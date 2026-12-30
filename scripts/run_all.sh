@@ -14,5 +14,5 @@ curl -s http://127.0.0.1:8000/health && echo " <- API up"
 
 echo "Starting Streamlit UI (http://127.0.0.1:8501)..."
 echo "Press Ctrl+C to stop the UI. API log: /tmp/ticketpilot-api.log"
-python3 -m streamlit run ui/app.py --server.port 8501 \
+python3 -m streamlit run ui/main.py --server.port 8501 \
     --server.headless true

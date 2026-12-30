@@ -15,10 +15,12 @@ except ImportError:  # pragma: no cover - fastapi optional in this env
 
 @pytest.fixture(autouse=True)
 def _reset_auth_state():
+    old_limit = main_module.RATE_LIMIT_PER_MIN
     main_module.API_TOKEN = ""
     main_module._rate_windows.clear()
     yield
     main_module.API_TOKEN = ""
+    main_module.RATE_LIMIT_PER_MIN = old_limit
     main_module._rate_windows.clear()
 
 
@@ -51,10 +53,12 @@ def test_no_token_required_when_unset():
 
 @pytest.mark.skipif(not _HAS_FASTAPI, reason="fastapi not installed")
 def test_rate_limit_blocks_after_limit():
+    from fastapi import HTTPException
     main_module.API_TOKEN = ""
     main_module.RATE_LIMIT_PER_MIN = 2
     main_module._rate_windows.clear()
-    client = TestClient(main_module.app)
-    assert client.get("/audit/verify").status_code == 200
-    assert client.get("/audit/verify").status_code == 200
-    assert client.get("/audit/verify").status_code == 429
+    main_module.enforce_rate_limit("127.0.0.1")
+    main_module.enforce_rate_limit("127.0.0.1")
+    with pytest.raises(HTTPException) as exc:
+        main_module.enforce_rate_limit("127.0.0.1")
+    assert exc.value.status_code == 429

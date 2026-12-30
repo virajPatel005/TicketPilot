@@ -67,7 +67,7 @@ flowchart LR
 | Fix generation | LLM over retrieved docs | `app/rag.py` |
 | Audit log | SQLite, SHA-256 hash chain | `app/audit.py` |
 | Tracing | Langfuse (optional) | `app/tracing.py` |
-| UI | Streamlit, Light/Dark enterprise theme | `ui/app.py`, `ui/theme.py` |
+| UI | Streamlit, Light/Dark enterprise theme | `ui/main.py`, `ui/theme.py` |
 | Eval | pytest, custom harness | `eval/run_eval.py`, `tests/` |
 
 ## Key design decisions
@@ -286,7 +286,7 @@ TicketPilot/
     schemas.py            # Pydantic v2 schemas
     main.py               # FastAPI endpoints
   ui/
-    app.py                # Streamlit app (6 pages)
+    main.py               # Streamlit app (6 pages)
     theme.py              # Light/Dark palettes
   kb/                     # 15 synthetic KB docs (kb-001..kb-015)
   data/

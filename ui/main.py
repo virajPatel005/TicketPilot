@@ -8,18 +8,27 @@ import json
 import os
 import re
 import time
+import uuid
 from datetime import datetime, timezone
 from html import escape as _escape_html
 from pathlib import Path
+from urllib.parse import quote, urlencode
 
 import altair as alt
 import pandas as pd
 import requests
 import streamlit as st
 
+from app.config import load_settings
 from ui.theme import PALETTES, STATUS_STYLES, css_variables
 
-API_BASE = os.getenv("API_BASE_URL", "http://127.0.0.1:8000").rstrip("/")
+SETTINGS = load_settings()
+API_BASE = SETTINGS.api_base_url
+API_TOKEN = SETTINGS.api_token
+DEMO_MODE = SETTINGS.demo_mode
+DEMO_BANNER = ("Shared demo: tickets are visible to all visitors. "
+               "Please don't enter personal or confidential data.")
+DEMO_HIDDEN_PAGES = {"Key Usage", "Eval Report"}
 ROOT = Path(__file__).resolve().parent.parent
 
 
@@ -387,6 +396,13 @@ button:focus-visible, input:focus-visible, textarea:focus-visible {{
                  margin: 6px 0; }}
 .mono-id {{ font-family: "IBM Plex Mono", monospace;
            font-size: 0.95rem; }}
+/* Shared demo footer */
+.demo-footer {{
+  margin-top: 24px; padding: 10px 0;
+  border-top: 1px solid var(--border);
+  font-size: 0.82rem; color: var(--text-muted);
+}}
+.demo-footer a {{ color: var(--accent); }}
 </style>
 """
 
@@ -410,11 +426,52 @@ SAMPLES = {
 
 def api(method, path, **kwargs):
     """Call the backend; returns (status, payload) or raises."""
+    headers = dict(kwargs.pop("headers", {}) or {})
+    if API_TOKEN:
+        headers.setdefault("X-API-Token", API_TOKEN)
+    if method.upper() == "POST" and path == "/triage":
+        # Streamlit calls the API from the server, so every visitor would
+        # otherwise share 127.0.0.1. Send a stable random id per browser tab.
+        if "visitor_id" not in st.session_state:
+            st.session_state["visitor_id"] = uuid.uuid4().hex
+        headers["X-Visitor-Id"] = st.session_state["visitor_id"]
+    if headers:
+        kwargs["headers"] = headers
     resp = requests.request(method, API_BASE + path, timeout=120, **kwargs)
     try:
         return resp.status_code, resp.json()
     except ValueError:
         return resp.status_code, {"detail": resp.text[:200]}
+
+
+def demo_contact_email():
+    """Configured demo contact email, or "" when unset."""
+    return (os.getenv("CONTACT_EMAIL") or "").strip()
+
+
+def demo_footer_links():
+    """[(label, url)] for the contact links whose env vars are set."""
+    links = []
+    email = demo_contact_email()
+    linkedin = (os.getenv("CONTACT_LINKEDIN") or "").strip()
+    if email:
+        gmail_url = "https://mail.google.com/mail/?" + urlencode(
+            {"view": "cm", "fs": "1", "to": email,
+             "su": "TicketPilot demo enquiry"},
+            quote_via=quote)
+        links.append(("Email", gmail_url))
+    if linkedin:
+        links.append(("LinkedIn", linkedin))
+    return links
+
+
+def visible_nav_pages():
+    """NAV_PAGES with demo-hidden sections removed."""
+    if not DEMO_MODE:
+        return NAV_PAGES
+    return [(section, [(label, icon) for label, icon in items
+                       if label not in DEMO_HIDDEN_PAGES])
+            for section, items in NAV_PAGES]
 
 
 def guard_api_down():
@@ -497,6 +554,10 @@ def _show_result(ticket_id, subject, description, department, channel,
         code, data = api("POST", "/triage", json=payload)
     except requests.ConnectionError:
         guard_api_down()
+    if code == 429:
+        st.warning("Demo limit reached — "
+                   f"{data.get('detail', 'please try again later.')}")
+        return
     if code != 200:
         st.error(f"Triage failed ({code}): {data.get('detail', data)}")
         return
@@ -702,7 +763,8 @@ def _approval_reason(row):
     text = f"{row.get('subject', '')} {row.get('description', '')}"
     if re.search(r"\b(admin(istrator)?|elevated)\b", text, re.I):
         reasons.append("elevated/admin access requested")
-    if (ai.get("confidence") or 1) < 0.7:
+    threshold = load_settings().confidence_threshold
+    if (ai.get("confidence") or 1) < threshold:
         reasons.append(f"low confidence ({ai.get('confidence')})")
     if ai.get("category") == "Other/Unclear":
         reasons.append("category is Other/Unclear")
@@ -1026,13 +1088,14 @@ def _sidebar_counts():
             summary = data
     except requests.ConnectionError:
         pass
-    try:
-        code, data = api("GET", "/keys/status")
-        if code == 200:
-            active_keys = sum(1 for k in data.get("keys", [])
-                              if not k.get("in_cooldown"))
-    except requests.ConnectionError:
-        pass
+    if not DEMO_MODE:
+        try:
+            code, data = api("GET", "/keys/status")
+            if code == 200:
+                active_keys = sum(1 for k in data.get("keys", [])
+                                  if not k.get("in_cooldown"))
+        except requests.ConnectionError:
+            pass
     return summary, active_keys
 
 
@@ -1062,7 +1125,9 @@ def _render_sidebar():
                 unsafe_allow_html=True)
     st.markdown('<div class="nav-divider"></div>', unsafe_allow_html=True)
     summary, active_keys = _sidebar_counts()
-    for section, items in NAV_PAGES:
+    for section, items in visible_nav_pages():
+        if not items:
+            continue
         st.markdown(f'<div class="nav-label">{section}</div>',
                     unsafe_allow_html=True)
         for label, icon in items:
@@ -1097,8 +1162,37 @@ def _render_sidebar():
                      use_container_width=True):
             st.session_state["theme"] = "Dark"
             st.rerun()
-    st.caption(f"Groq - {active_keys} keys active")
+    if not DEMO_MODE:
+        st.caption(f"Groq - {active_keys} keys active")
     st.caption("TicketPilot demo build")
+
+
+def _render_demo_warning():
+    """Visible shared-demo notice at the top of every page."""
+    if DEMO_MODE:
+        st.warning(DEMO_BANNER)
+
+
+def _render_demo_footer():
+    """Small contact footer in demo mode; hides unset contact links."""
+    if not DEMO_MODE:
+        return
+    links = demo_footer_links()
+    email = demo_contact_email()
+    parts = []
+    for label, url in links:
+        if label == "Email":
+            parts.append(
+                f'<a href="{_esc(url)}" target="_blank" '
+                f'rel="noopener noreferrer">{_esc(label)}</a>'
+                f' ({_esc(email)})')
+        else:
+            parts.append(f'<a href="{_esc(url)}">{_esc(label)}</a>')
+    link_html = " · ".join(parts)
+    st.markdown(
+        '<div class="demo-footer">Want this for your support team? '
+        'TicketPilot is a working prototype. Contact me: '
+        f'{link_html}</div>', unsafe_allow_html=True)
 
 
 def main():
@@ -1107,6 +1201,12 @@ def main():
     if "page" not in st.session_state:
         st.session_state["page"] = "Tickets Dashboard"
     st.set_page_config(page_title="TicketPilot", layout="wide")
+    if DEMO_MODE:
+        _render_demo_warning()
+        pages = {label for _, items in visible_nav_pages()
+                 for label, _ in items}
+        if st.session_state["page"] not in pages:
+            st.session_state["page"] = "Tickets Dashboard"
     with st.sidebar:
         _render_sidebar()
     palette = PALETTES[st.session_state["theme"]]
@@ -1123,6 +1223,7 @@ def main():
     {"Tickets Dashboard": page_tickets, "Submit Ticket": page_submit,
      "Approvals": page_approvals, "Audit Log": page_audit,
      "Key Usage": page_keys, "Eval Report": page_eval}[page]()
+    _render_demo_footer()
 
 
 if __name__ == "__main__":

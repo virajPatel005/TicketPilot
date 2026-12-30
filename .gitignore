@@ -40,3 +40,8 @@ logs/
 *.pth
 *.onnx
 *.safetensors
+eval/tmp_holdout_*.db
+data/*.db
+eval/tmp_*.db
+data/*.db
+eval/tmp_*.db

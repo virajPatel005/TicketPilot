@@ -25,6 +25,11 @@ class Settings:
     llm_provider: str = "groq"
     enable_openrouter: bool = False
     api_base_url: str = "http://127.0.0.1:8000"
+    api_token: str = ""
+    demo_mode: bool = False
+    demo_daily_ticket_cap: int = 300
+    contact_email: str = ""
+    contact_linkedin: str = ""
     groq_model: str = ""
     openrouter_model: str = ""
     openai_model: str = ""
@@ -74,6 +79,11 @@ def load_settings() -> Settings:
         enable_openrouter=_bool("ENABLE_OPENROUTER", False),
         api_base_url=(os.getenv("API_BASE_URL")
                       or "http://127.0.0.1:8000").rstrip("/"),
+        api_token=(os.getenv("APP_API_TOKEN") or "").strip(),
+        demo_mode=_bool("DEMO_MODE", False),
+        demo_daily_ticket_cap=_int("DEMO_DAILY_TICKET_CAP", 300),
+        contact_email=(os.getenv("CONTACT_EMAIL") or "").strip(),
+        contact_linkedin=(os.getenv("CONTACT_LINKEDIN") or "").strip(),
         groq_model=(os.getenv("GROQ_MODEL") or "").strip(),
         openrouter_model=(os.getenv("OPENROUTER_MODEL") or "").strip(),
         openai_model=(os.getenv("OPENAI_MODEL") or "").strip(),

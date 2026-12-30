@@ -1,9 +1,9 @@
 """UI escaping tests: untrusted text is HTML-escaped before unsafe_allow_html.
 
-These tests import ui.app only (streamlit, pandas, altair, requests are
+These tests import ui.main only (streamlit, pandas, altair, requests are
 installed); they do not touch the FastAPI app.
 """
-from ui.app import _esc
+from ui.main import _esc
 
 
 def test_html_escapes_xss_payload():
