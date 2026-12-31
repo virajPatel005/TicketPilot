@@ -1,0 +1,15 @@
+.env
+.env.*
+.venv
+.git
+data/*.db
+data/chroma
+eval/cache
+eval/tmp_*
+screenshots
+project-docs/screenshots
+.playwright-mcp
+docs/assets
+__pycache__
+*.pyc
+.pytest_cache

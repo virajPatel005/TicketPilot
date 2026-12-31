@@ -952,7 +952,7 @@ def page_keys():
                                       gridColor=palette["border"])))
         .configure(background=palette["surface"])
         .configure_view(stroke=palette["border"]))
-    st.altair_chart(chart, use_container_width=True)
+    st.altair_chart(chart, width="stretch")
 
 
 def _metric_table(metrics, labels, first_name, second_name, change_name):
@@ -966,9 +966,11 @@ def _metric_table(metrics, labels, first_name, second_name, change_name):
             verdict, color = "▲ better", "success_text"
         else:
             verdict, color = "▼ worse", "danger_text"
+        # Stringify every display value so mixed int/text columns stay
+        # Arrow-safe when Streamlit renders the table.
         rows.append({"metric": label,
-                     first_name: _fmt_value(label, v1),
-                     second_name: _fmt_value(label, v2),
+                     first_name: str(_fmt_value(label, v1)),
+                     second_name: str(_fmt_value(label, v2)),
                      change_name: verdict})
     return rows
 
@@ -1105,7 +1107,7 @@ def _nav_button(label, icon, page, badge_count=None):
     active = st.session_state.get("page") == page
     with col_btn:
         if st.button(label, key=f"nav-{page}", icon=icon,
-                     type="secondary", use_container_width=True):
+                     type="secondary", width="stretch"):
             st.session_state["page"] = page
     if badge_count:
         with col_badge:
@@ -1142,7 +1144,7 @@ def _render_sidebar():
         label = STATUS_BADGE.get(status, (None, None, status))[2]
         chosen = st.session_state.get("dash_status_filter") == status
         if st.button(f"{label}  ({count})", key=f"status-{status}",
-                     use_container_width=True):
+                     width="stretch"):
             st.session_state["dash_status_filter"] = status
             st.session_state["page"] = "Tickets Dashboard"
         _ = (dot, chosen)  # dot color applied via CSS order below
@@ -1152,14 +1154,14 @@ def _render_sidebar():
         light_active = st.session_state["theme"] == "Light"
         if st.button("Light", key="theme-light",
                      type="primary" if light_active else "secondary",
-                     use_container_width=True):
+                     width="stretch"):
             st.session_state["theme"] = "Light"
             st.rerun()
     with col_dark:
         dark_active = st.session_state["theme"] == "Dark"
         if st.button("Dark", key="theme-dark",
                      type="primary" if dark_active else "secondary",
-                     use_container_width=True):
+                     width="stretch"):
             st.session_state["theme"] = "Dark"
             st.rerun()
     if not DEMO_MODE:
